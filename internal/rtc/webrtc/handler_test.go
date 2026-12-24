@@ -3,11 +3,9 @@ package webrtc
 import (
 	"context"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
-	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -22,37 +20,18 @@ func TestHandler_Attach_Validation(t *testing.T) {
 	handler := NewHandler(sm, nil)
 
 	t.Run("invalid session uuid returns bad request", func(t *testing.T) {
-		r := chi.NewRouter()
-		var handlerErr error
-		r.Post("/webrtc/{id}", func(w http.ResponseWriter, req *http.Request) {
-			handlerErr = handler.Attach(w, req)
-		})
-
-		req := httptest.NewRequest(http.MethodPost, "/webrtc/not-a-uuid", nil)
-		rec := httptest.NewRecorder()
-		r.ServeHTTP(rec, req)
-
-		require.Error(t, handlerErr)
+		_, err := handler.Attach(context.Background(), &AttachInput{ID: "not-a-uuid"})
+		require.Error(t, err)
 		var serverErr *errcode.ServerError
-		require.ErrorAs(t, handlerErr, &serverErr)
+		require.ErrorAs(t, err, &serverErr)
 		assert.Equal(t, http.StatusBadRequest, serverErr.Code)
 	})
 
 	t.Run("session not found returns 404", func(t *testing.T) {
-		r := chi.NewRouter()
-		var handlerErr error
-		r.Post("/webrtc/{id}", func(w http.ResponseWriter, req *http.Request) {
-			handlerErr = handler.Attach(w, req)
-		})
-
-		randomUUID := uuid.New().String()
-		req := httptest.NewRequest(http.MethodPost, "/webrtc/"+randomUUID, nil)
-		rec := httptest.NewRecorder()
-		r.ServeHTTP(rec, req)
-
-		require.Error(t, handlerErr)
+		_, err := handler.Attach(context.Background(), &AttachInput{ID: uuid.New().String()})
+		require.Error(t, err)
 		var serverErr *errcode.ServerError
-		require.ErrorAs(t, handlerErr, &serverErr)
+		require.ErrorAs(t, err, &serverErr)
 		assert.Equal(t, http.StatusNotFound, serverErr.Code)
 	})
 }
@@ -111,12 +90,12 @@ func TestHandler_Providers(t *testing.T) {
 	defer svc.Close()
 
 	handler := NewHandler(sm, svc)
-	req := httptest.NewRequest(http.MethodGet, "/webrtc/providers", nil)
-	rec := httptest.NewRecorder()
-
-	err = handler.Providers(rec, req)
+	resp, err := handler.Providers(context.Background(), &struct{}{})
 	require.NoError(t, err)
-	assert.Equal(t, http.StatusOK, rec.Code)
-	assert.Contains(t, rec.Body.String(), `"default":"wtn"`)
-	assert.Contains(t, rec.Body.String(), `"name":"wtn"`)
+	require.NotNil(t, resp)
+	require.NotNil(t, resp.Body)
+	assert.Equal(t, http.StatusOK, resp.Body.Code)
+	assert.Equal(t, "wtn", resp.Body.Data.Default)
+	require.Len(t, resp.Body.Data.Providers, 1)
+	assert.Equal(t, "wtn", resp.Body.Data.Providers[0].Name)
 }
