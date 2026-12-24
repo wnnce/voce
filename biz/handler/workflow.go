@@ -79,6 +79,7 @@ func (h *WorkflowHandler) Delete(ctx context.Context, input *WorkflowIDInput) (*
 	return httpx.OKEmpty(), nil
 }
 
+//nolint:dupl // declarative OpenAPI route registrations naturally share structure
 func (h *WorkflowHandler) RegisterRoutes(api huma.API) {
 	huma.Register(api, huma.Operation{
 		OperationID: "list-workflows",

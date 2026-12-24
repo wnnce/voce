@@ -137,12 +137,14 @@ func (h *SessionHandler) Delete(_ context.Context, input *SessionIDInput) (*http
 	return httpx.OKEmpty(), nil
 }
 
+//nolint:dupl // declarative OpenAPI route registrations naturally share structure
 func (h *SessionHandler) RegisterRoutes(api huma.API) {
 	huma.Register(api, huma.Operation{
 		OperationID: "create-session",
 		Method:      http.MethodPost,
 		Path:        "/sessions",
 		Summary:     "Create a workflow session",
+		//nolint:lll // OpenAPI endpoint description
 		Description: "Instantiates a workflow runtime session and returns its session_id for realtime WebSocket, gRPC, WebRTC, or Agora attachment.",
 		Tags:        []string{"Sessions"},
 	}, h.Create)

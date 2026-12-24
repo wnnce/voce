@@ -78,6 +78,7 @@ func (h *Handler) RegisterRoutes(api huma.API) {
 		Method:      http.MethodPost,
 		Path:        "/agora/{id}",
 		Summary:     "Attach session to Agora RTC/RTM",
+		//nolint:lll // OpenAPI endpoint description
 		Description: "Issues Agora RTC and RTM credentials for an existing session (standalone mode only). Idempotent until credential expiration.",
 		Tags:        []string{"RTC"},
 	}, h.Attach)

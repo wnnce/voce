@@ -121,6 +121,7 @@ func (h *Handler) RegisterRoutes(api huma.API) {
 		Method:      http.MethodPost,
 		Path:        "/webrtc/{id}",
 		Summary:     "Attach session via WebRTC",
+		//nolint:lll // OpenAPI endpoint description
 		Description: "Negotiates or returns WebRTC credentials for an existing session. Provider can be passed via query parameter, JSON body, or omitted to use the default provider.",
 		Tags:        []string{"RTC"},
 	}, h.Attach)
