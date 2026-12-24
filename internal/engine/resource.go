@@ -2,7 +2,8 @@ package engine
 
 import (
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"sync"
 )
 
@@ -28,7 +29,11 @@ func LocalPluginResource() *PluginResource {
 }
 
 func RegisterPlugin[T PluginConfig](factory PluginFactory[T], meta PluginMetadata) error {
-	return localPluginResource.RegisterBuilder(&GenericBuilder[T]{
+	return localPluginResource.Register(factory, meta)
+}
+
+func (r *PluginResource) Register[T PluginConfig](factory PluginFactory[T], meta PluginMetadata) error {
+	return r.RegisterBuilder(&GenericBuilder[T]{
 		meta:    meta,
 		factory: factory,
 	})
@@ -71,12 +76,7 @@ func (r *PluginResource) ListBuilders() []PluginBuilder {
 	r.mutex.RLock()
 	defer r.mutex.RUnlock()
 
-	names := make([]string, 0, len(r.builders))
-	for name := range r.builders {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-
+	names := slices.Sorted(maps.Keys(r.builders))
 	builders := make([]PluginBuilder, 0, len(names))
 	for _, name := range names {
 		builders = append(builders, r.builders[name])

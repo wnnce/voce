@@ -1,9 +1,11 @@
 package engine
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -107,12 +109,7 @@ func (s *PluginStore) ListPluginResources() []*PluginResource {
 	s.mutex.RLock()
 	defer s.mutex.RUnlock()
 
-	namespaces := make([]string, 0, len(s.resources))
-	for namespace := range s.resources {
-		namespaces = append(namespaces, namespace)
-	}
-	sort.Strings(namespaces)
-
+	namespaces := slices.Sorted(maps.Keys(s.resources))
 	resources := make([]*PluginResource, 0, len(namespaces))
 	for _, namespace := range namespaces {
 		resources = append(resources, s.resources[namespace])
@@ -133,11 +130,11 @@ func (s *PluginStore) ListPluginBuilders() []PluginDescriptor {
 			})
 		}
 	}
-	sort.SliceStable(descriptors, func(i, j int) bool {
-		if descriptors[i].Namespace != descriptors[j].Namespace {
-			return descriptors[i].Namespace < descriptors[j].Namespace
+	slices.SortStableFunc(descriptors, func(a, b PluginDescriptor) int {
+		if c := cmp.Compare(a.Namespace, b.Namespace); c != 0 {
+			return c
 		}
-		return descriptors[i].Builder.Name() < descriptors[j].Builder.Name()
+		return cmp.Compare(a.Builder.Name(), b.Builder.Name())
 	})
 	return descriptors
 }

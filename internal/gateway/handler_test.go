@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -30,9 +31,9 @@ func TestHandlerStateAndNoActiveMachine(t *testing.T) {
 	assert.Equal(t, 1, state.ActiveMachines)
 
 	h.mm = &MachineManager{items: map[string]*Machine{suspended.ID: suspended}}
-	_, err := ForwardToAny[any](context.Background(), h, http.MethodGet, "/plugins", nil)
-	var serverErr *errcode.ServerError
-	require.ErrorAs(t, err, &serverErr)
+	_, err := h.ForwardToAny[any](context.Background(), http.MethodGet, "/plugins", nil)
+	serverErr, ok := errors.AsType[*errcode.ServerError](err)
+	require.True(t, ok)
 	assert.Equal(t, http.StatusServiceUnavailable, serverErr.Status)
 }
 
@@ -90,19 +91,20 @@ func TestForwardMachineJSONErrorPropagation(t *testing.T) {
 	defer server.Close()
 	machine := machineForServer(t, server.URL)
 
-	data, err := forwardMachineJSON[map[string]string](context.Background(), machine, http.MethodGet, "/ok", nil)
+	data, err := machine.forwardJSON[map[string]string](context.Background(), http.MethodGet, "/ok", nil)
 	require.NoError(t, err)
 	assert.Equal(t, "world", data["hello"])
 
-	_, err = forwardMachineJSON[any](context.Background(), machine, http.MethodGet, "/missing", nil)
-	var srvErr *errcode.ServerError
-	require.ErrorAs(t, err, &srvErr)
+	_, err = machine.forwardJSON[any](context.Background(), http.MethodGet, "/missing", nil)
+	srvErr, ok := errors.AsType[*errcode.ServerError](err)
+	require.True(t, ok)
 	assert.Equal(t, http.StatusNotFound, srvErr.Status)
 	assert.Equal(t, http.StatusNotFound, srvErr.Code)
 	assert.Equal(t, "workflow not found", srvErr.Message)
 
-	_, err = forwardMachineJSON[any](context.Background(), machine, http.MethodGet, "/other", nil)
-	require.ErrorAs(t, err, &srvErr)
+	_, err = machine.forwardJSON[any](context.Background(), http.MethodGet, "/other", nil)
+	srvErr, ok = errors.AsType[*errcode.ServerError](err)
+	require.True(t, ok)
 	assert.Equal(t, http.StatusBadGateway, srvErr.Status)
 	assert.Equal(t, "upstream down", srvErr.Message)
 }
@@ -137,7 +139,7 @@ func TestHandlerSessionLifecycleForwarding(t *testing.T) {
 	require.Same(t, machine, session.machine)
 	assert.Equal(t, int32(1), machine.Sessions())
 
-	health, err := SessionHealth[map[string]string](context.Background(), h, key.String())
+	health, err := h.SessionHealth[map[string]string](context.Background(), key.String())
 	require.NoError(t, err)
 	assert.Equal(t, "running", health["state"])
 
@@ -179,8 +181,8 @@ func TestHandlerSessionCreateCleansUpWhenPoolIsFull(t *testing.T) {
 	h := NewHandler(&MachineManager{items: map[string]*Machine{machine.ID: machine}}, sm)
 
 	_, err := h.CreateSession(context.Background(), map[string]string{"name": "demo"})
-	var serverErr *errcode.ServerError
-	require.ErrorAs(t, err, &serverErr)
+	serverErr, ok := errors.AsType[*errcode.ServerError](err)
+	require.True(t, ok)
 	assert.Equal(t, http.StatusServiceUnavailable, serverErr.Status)
 	assert.True(t, deleted.Load())
 	_, exists := sm.Load(key)

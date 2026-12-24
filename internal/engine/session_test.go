@@ -201,10 +201,9 @@ func BenchmarkDeepMerge(b *testing.B) {
 		"runtime": "production_mode"
 	}`)
 
-	b.ResetTimer()
 	b.ReportAllocs()
 
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		baseNode, _ := sonic.Get(baseJSON)
 		overlayNode, _ := sonic.Get(overlayJSON)
 		_ = DeepMergeAST(&baseNode, &overlayNode)

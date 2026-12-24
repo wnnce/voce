@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -32,9 +34,8 @@ func NewManager(ctx context.Context, store *engine.PluginStore) *Manager {
 		store:   store,
 		clients: make(map[string]*Client),
 	}
-	m.wg.Add(2)
-	go m.heartbeatLoop()
-	go m.cleanupLoop()
+	m.wg.Go(m.heartbeatLoop)
+	m.wg.Go(m.cleanupLoop)
 	return m
 }
 
@@ -90,8 +91,6 @@ func (m *Manager) Shutdown() {
 }
 
 func (m *Manager) heartbeatLoop() {
-	defer m.wg.Done()
-
 	ticker := time.NewTicker(time.Duration(defaultHeartbeatInterval) * time.Second)
 	defer ticker.Stop()
 
@@ -106,8 +105,6 @@ func (m *Manager) heartbeatLoop() {
 }
 
 func (m *Manager) cleanupLoop() {
-	defer m.wg.Done()
-
 	// Run cleanup every 30 seconds
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
@@ -124,10 +121,7 @@ func (m *Manager) cleanupLoop() {
 
 func (m *Manager) cleanupAll() {
 	m.mu.RLock()
-	clients := make([]*Client, 0, len(m.clients))
-	for _, c := range m.clients {
-		clients = append(clients, c)
-	}
+	clients := slices.Collect(maps.Values(m.clients))
 	m.mu.RUnlock()
 
 	if len(clients) == 0 {
@@ -137,23 +131,18 @@ func (m *Manager) cleanupAll() {
 	sem := make(chan struct{}, maxConcurrentPings)
 	var wg sync.WaitGroup
 	for _, client := range clients {
-		wg.Add(1)
 		sem <- struct{}{}
-		go func(c *Client) {
-			defer wg.Done()
+		wg.Go(func() {
 			defer func() { <-sem }()
-			c.CleanupZombieInstances(m.ctx)
-		}(client)
+			client.CleanupZombieInstances(m.ctx)
+		})
 	}
 	wg.Wait()
 }
 
 func (m *Manager) pingAll() {
 	m.mu.RLock()
-	clients := make([]*Client, 0, len(m.clients))
-	for _, c := range m.clients {
-		clients = append(clients, c)
-	}
+	clients := slices.Collect(maps.Values(m.clients))
 	m.mu.RUnlock()
 
 	if len(clients) == 0 {
@@ -165,21 +154,19 @@ func (m *Manager) pingAll() {
 	var wg sync.WaitGroup
 
 	for _, client := range clients {
-		wg.Add(1)
 		sem <- struct{}{}
-		go func(c *Client) {
-			defer wg.Done()
+		wg.Go(func() {
 			defer func() { <-sem }()
 
-			event := c.DoPing(m.ctx)
+			event := client.DoPing(m.ctx)
 			switch event {
 			case PingEventOffline:
-				m.handleOffline(c)
+				m.handleOffline(client)
 			case PingEventNeedReload:
-				m.handleReload(c)
+				m.handleReload(client)
 			default:
 			}
-		}(client)
+		})
 	}
 	wg.Wait()
 }

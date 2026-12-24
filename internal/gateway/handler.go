@@ -59,13 +59,13 @@ func (h *Handler) State() StateResponse {
 }
 
 // ForwardToAny sends a control-plane JSON request to any active machine and decodes Result[T].
-func ForwardToAny[T any](ctx context.Context, h *Handler, method, path string, reqBody any) (T, error) {
+func (h *Handler) ForwardToAny[T any](ctx context.Context, method, path string, reqBody any) (T, error) {
 	var zero T
 	machine := h.mm.Random()
 	if machine == nil {
 		return zero, errcode.New(http.StatusServiceUnavailable, http.StatusServiceUnavailable, "no active machines")
 	}
-	return forwardMachineJSON[T](ctx, machine, method, path, reqBody)
+	return machine.forwardJSON[T](ctx, method, path, reqBody)
 }
 
 // CreateSession selects the least-loaded machine, creates a session there, and binds it on the gateway.
@@ -75,7 +75,7 @@ func (h *Handler) CreateSession(ctx context.Context, reqBody any) (string, error
 		return "", errcode.New(http.StatusServiceUnavailable, http.StatusServiceUnavailable, "no active machines")
 	}
 
-	data, err := forwardMachineJSON[map[string]string](ctx, machine, http.MethodPost, "/sessions", reqBody)
+	data, err := machine.forwardJSON[map[string]string](ctx, http.MethodPost, "/sessions", reqBody)
 	if err != nil {
 		return "", err
 	}
@@ -100,13 +100,13 @@ func (h *Handler) CreateSession(ctx context.Context, reqBody any) (string, error
 }
 
 // SessionHealth forwards a session health query to the machine owning the session.
-func SessionHealth[T any](ctx context.Context, h *Handler, id string) (T, error) {
+func (h *Handler) SessionHealth[T any](ctx context.Context, id string) (T, error) {
 	var zero T
 	session, err := h.lookupSession(id)
 	if err != nil {
 		return zero, err
 	}
-	return forwardMachineJSON[T](ctx, session.machine, http.MethodGet, "/sessions/health/"+id, nil)
+	return session.machine.forwardJSON[T](ctx, http.MethodGet, "/sessions/health/"+id, nil)
 }
 
 // RenewSession forwards a session renewal to the owning machine and updates gateway activity time.
@@ -115,7 +115,7 @@ func (h *Handler) RenewSession(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if _, err = forwardMachineJSON[any](ctx, session.machine, http.MethodPost, "/sessions/renew/"+id, nil); err != nil {
+	if _, err = session.machine.forwardJSON[any](ctx, http.MethodPost, "/sessions/renew/"+id, nil); err != nil {
 		return err
 	}
 	session.lastActiveAt.Store(time.Now().UnixMilli())
@@ -128,7 +128,7 @@ func (h *Handler) DeleteSession(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if _, err = forwardMachineJSON[any](ctx, session.machine, http.MethodDelete, "/sessions/"+id, nil); err != nil {
+	if _, err = session.machine.forwardJSON[any](ctx, http.MethodDelete, "/sessions/"+id, nil); err != nil {
 		return err
 	}
 	h.sm.Delete(session.key)
@@ -213,7 +213,7 @@ func (h *Handler) lookupSession(id string) (*Session, error) {
 	return session, nil
 }
 
-func forwardMachineJSON[T any](ctx context.Context, machine *Machine, method, path string, reqBody any) (T, error) {
+func (m *Machine) forwardJSON[T any](ctx context.Context, method, path string, reqBody any) (T, error) {
 	var zero T
 
 	var bodyReader io.Reader
@@ -225,7 +225,7 @@ func forwardMachineJSON[T any](ctx context.Context, machine *Machine, method, pa
 		bodyReader = bytes.NewReader(encoded)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, method, "http://"+machine.Address()+path, bodyReader)
+	req, err := http.NewRequestWithContext(ctx, method, "http://"+m.Address()+path, bodyReader)
 	if err != nil {
 		return zero, errcode.NewInternal(err.Error())
 	}

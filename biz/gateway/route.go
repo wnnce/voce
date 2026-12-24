@@ -44,7 +44,7 @@ func RegisterRouter(h *gw.Handler, metrics http.Handler) http.Handler {
 		Description: "Returns all registered plugins and their configuration schemas from an active backend machine.",
 		Tags:        []string{"Plugins"},
 	}, func(ctx context.Context, _ *struct{}) (*httpx.Response[[]handler.PluginInfo], error) {
-		data, err := gw.ForwardToAny[[]handler.PluginInfo](ctx, h, http.MethodGet, "/plugins", nil)
+		data, err := h.ForwardToAny[[]handler.PluginInfo](ctx, http.MethodGet, "/plugins", nil)
 		if err != nil {
 			return nil, err
 		}
@@ -59,7 +59,7 @@ func RegisterRouter(h *gw.Handler, metrics http.Handler) http.Handler {
 		Description: "Returns all workflow configurations from an active backend machine.",
 		Tags:        []string{"Workflows"},
 	}, func(ctx context.Context, _ *struct{}) (*httpx.Response[[]engine.WorkflowConfig], error) {
-		data, err := gw.ForwardToAny[[]engine.WorkflowConfig](ctx, h, http.MethodGet, "/workflows", nil)
+		data, err := h.ForwardToAny[[]engine.WorkflowConfig](ctx, http.MethodGet, "/workflows", nil)
 		if err != nil {
 			return nil, err
 		}
@@ -74,7 +74,7 @@ func RegisterRouter(h *gw.Handler, metrics http.Handler) http.Handler {
 		Description: "Forwards a workflow configuration to an active backend machine for validation and persistence.",
 		Tags:        []string{"Workflows"},
 	}, func(ctx context.Context, input *handler.SaveWorkflowInput) (*httpx.Response[engine.WorkflowConfig], error) {
-		data, err := gw.ForwardToAny[engine.WorkflowConfig](ctx, h, http.MethodPost, "/workflows", input.Body)
+		data, err := h.ForwardToAny[engine.WorkflowConfig](ctx, http.MethodPost, "/workflows", input.Body)
 		if err != nil {
 			return nil, err
 		}
@@ -89,7 +89,7 @@ func RegisterRouter(h *gw.Handler, metrics http.Handler) http.Handler {
 		Description: "Returns a single workflow configuration from an active backend machine.",
 		Tags:        []string{"Workflows"},
 	}, func(ctx context.Context, input *handler.WorkflowIDInput) (*httpx.Response[engine.WorkflowConfig], error) {
-		data, err := gw.ForwardToAny[engine.WorkflowConfig](ctx, h, http.MethodGet, "/workflows/"+input.ID, nil)
+		data, err := h.ForwardToAny[engine.WorkflowConfig](ctx, http.MethodGet, "/workflows/"+input.ID, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -104,7 +104,7 @@ func RegisterRouter(h *gw.Handler, metrics http.Handler) http.Handler {
 		Description: "Deletes a persisted workflow configuration on an active backend machine.",
 		Tags:        []string{"Workflows"},
 	}, func(ctx context.Context, input *handler.WorkflowIDInput) (*httpx.EmptyResponse, error) {
-		if _, err := gw.ForwardToAny[any](ctx, h, http.MethodDelete, "/workflows/"+input.ID, nil); err != nil {
+		if _, err := h.ForwardToAny[any](ctx, http.MethodDelete, "/workflows/"+input.ID, nil); err != nil {
 			return nil, err
 		}
 		return httpx.OKEmpty(), nil
@@ -133,7 +133,7 @@ func RegisterRouter(h *gw.Handler, metrics http.Handler) http.Handler {
 		Description: "Returns the session's last activity timestamp, workflow state, and creation time from its owning machine.",
 		Tags:        []string{"Sessions"},
 	}, func(ctx context.Context, input *handler.SessionIDInput) (*httpx.Response[handler.HealthResponse], error) {
-		data, err := gw.SessionHealth[handler.HealthResponse](ctx, h, input.ID)
+		data, err := h.SessionHealth[handler.HealthResponse](ctx, input.ID)
 		if err != nil {
 			return nil, err
 		}

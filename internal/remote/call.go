@@ -63,12 +63,6 @@ func (c *call) wait() error {
 		case err := <-c.done:
 			return err
 		case <-c.renewCh:
-			if !timer.Stop() {
-				select {
-				case <-timer.C:
-				default:
-				}
-			}
 			timer.Reset(c.lease)
 		case <-timer.C:
 			err := fmt.Errorf("remote call lease expired: %s", c.id)

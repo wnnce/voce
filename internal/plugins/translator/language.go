@@ -27,10 +27,10 @@ func NormalizeLang(lang string) string {
 
 	// Replace underscores with hyphens (e.g. zh_CN -> zh-CN)
 	cleaned = strings.ReplaceAll(cleaned, "_", "-")
-	parts := strings.Split(cleaned, "-")
-	primary := strings.ToLower(parts[0])
+	rawPrimary, rest, hasRegion := strings.Cut(cleaned, "-")
+	primary := strings.ToLower(rawPrimary)
 
-	if len(parts) == 1 {
+	if !hasRegion {
 		switch primary {
 		case "zh":
 			return LangZhCN
@@ -54,8 +54,8 @@ func NormalizeLang(lang string) string {
 	}
 
 	// Reconstruct with lowercase language and uppercase region (e.g. zh-CN, en-US)
-	region := strings.ToUpper(parts[1])
-	return primary + "-" + region
+	rawRegion, _, _ := strings.Cut(rest, "-")
+	return primary + "-" + strings.ToUpper(rawRegion)
 }
 
 // ToDeepLTargetLang maps a BCP 47 language code to DeepL API target_lang requirements.
@@ -76,8 +76,8 @@ func ToDeepLTargetLang(lang string) string {
 		return "PT-PT"
 	default:
 		// DeepL expects 2-letter uppercase for other supported languages (e.g. JA, DE, FR, ES, RU, IT, KO)
-		parts := strings.Split(norm, "-")
-		return strings.ToUpper(parts[0])
+		primary, _, _ := strings.Cut(norm, "-")
+		return strings.ToUpper(primary)
 	}
 }
 
@@ -87,8 +87,8 @@ func ToDeepLSourceLang(lang string) string {
 	if norm == "auto" || norm == "" {
 		return ""
 	}
-	parts := strings.Split(norm, "-")
-	return strings.ToUpper(parts[0])
+	primary, _, _ := strings.Cut(norm, "-")
+	return strings.ToUpper(primary)
 }
 
 // ToVolcengineLang maps a BCP 47 language code to Volcengine Translate language code requirements.
@@ -101,8 +101,8 @@ func ToVolcengineLang(lang string) string {
 	case LangZhTW, "zh-HK", "zh-Hant":
 		return "zh-Hant"
 	default:
-		parts := strings.Split(norm, "-")
-		return strings.ToLower(parts[0])
+		primary, _, _ := strings.Cut(norm, "-")
+		return strings.ToLower(primary)
 	}
 }
 

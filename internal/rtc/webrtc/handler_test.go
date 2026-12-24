@@ -2,6 +2,7 @@ package webrtc
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"testing"
 	"time"
@@ -21,17 +22,15 @@ func TestHandler_Attach_Validation(t *testing.T) {
 
 	t.Run("invalid session uuid returns bad request", func(t *testing.T) {
 		_, err := handler.Attach(context.Background(), &AttachInput{ID: "not-a-uuid"})
-		require.Error(t, err)
-		var serverErr *errcode.ServerError
-		require.ErrorAs(t, err, &serverErr)
+		serverErr, ok := errors.AsType[*errcode.ServerError](err)
+		require.True(t, ok)
 		assert.Equal(t, http.StatusBadRequest, serverErr.Code)
 	})
 
 	t.Run("session not found returns 404", func(t *testing.T) {
 		_, err := handler.Attach(context.Background(), &AttachInput{ID: uuid.New().String()})
-		require.Error(t, err)
-		var serverErr *errcode.ServerError
-		require.ErrorAs(t, err, &serverErr)
+		serverErr, ok := errors.AsType[*errcode.ServerError](err)
+		require.True(t, ok)
 		assert.Equal(t, http.StatusNotFound, serverErr.Code)
 	})
 }
@@ -72,8 +71,8 @@ func TestAttachError_Mappings(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			mapped := attachError(tt.err)
-			var serverErr *errcode.ServerError
-			require.ErrorAs(t, mapped, &serverErr)
+			serverErr, ok := errors.AsType[*errcode.ServerError](mapped)
+			require.True(t, ok)
 			assert.Equal(t, tt.expectCode, serverErr.Code)
 		})
 	}
