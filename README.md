@@ -222,6 +222,8 @@ Use [Plugin Development](docs/guides/plugin.md) to implement a local Go plugin. 
 | `GET /webrtc/providers` | Discover available WebRTC providers (WTN, Cloudflare Calls). |
 | `POST /webrtc/{id}` | WebRTC WHIP/WHEP negotiation for realtime audio sessions. |
 | `POST /agora/{id}` | Attach a Session to Agora RTC/RTM channel and return credentials (standalone mode). |
+| `GET /docs` | Interactive OpenAPI 3.1 documentation UI (Scalar, available on Standalone and Gateway). |
+| `GET /openapi.json` / `GET /openapi.yaml` | Export OpenAPI 3.1 specification. |
 | `GET /metrics` | Export OpenTelemetry metrics in Prometheus format. |
 
 Voce also exposes a bidirectional gRPC stream defined in `api/voce/v1/voce.proto`.

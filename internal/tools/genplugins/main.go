@@ -10,7 +10,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -96,7 +96,7 @@ func registeredPluginImports(repoRoot, modulePath, pluginsDir string) ([]string,
 		}
 		imports = append(imports, modulePath+"/"+filepath.ToSlash(rel))
 	}
-	sort.Strings(imports)
+	slices.Sort(imports)
 	return imports, nil
 }
 

@@ -9,14 +9,13 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/go-chi/chi/v5"
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/wnnce/voce/internal/engine"
 	"github.com/wnnce/voce/internal/errcode"
 	"github.com/wnnce/voce/internal/machine"
 	"github.com/wnnce/voce/internal/metadata"
 	"github.com/wnnce/voce/internal/protocol"
 	"github.com/wnnce/voce/pkg/httpx"
-	"github.com/wnnce/voce/pkg/result"
 )
 
 type SessionHandler struct {
@@ -36,57 +35,62 @@ func NewStandaloneSessionHandler(sm *engine.SessionManager) *SessionHandler {
 }
 
 type SessionMetadata struct {
-	Language   string `json:"language,omitempty"`
-	Timezone   string `json:"timezone,omitempty"`
-	DeviceCode string `json:"device_code,omitempty"`
-	IP         string `json:"ip,omitempty"`
-	UserAgent  string `json:"user_agent,omitempty"`
+	Language   string `json:"language,omitempty" doc:"Client language tag."`
+	Timezone   string `json:"timezone,omitempty" doc:"Client timezone."`
+	DeviceCode string `json:"device_code,omitempty" doc:"Client device identifier."`
+	IP         string `json:"ip,omitempty" doc:"Client IP address."`
+	UserAgent  string `json:"user_agent,omitempty" doc:"Client User-Agent string."`
 }
 
 type CreateSessionRequest struct {
-	Name       string                     `json:"name"`
-	Metadata   *SessionMetadata           `json:"metadata,omitempty"`
-	Properties map[string]json.RawMessage `json:"properties,omitempty"`
+	Name       string                     `json:"name" minLength:"1" doc:"Target workflow name (not workflow ID)."`
+	Metadata   *SessionMetadata           `json:"metadata,omitempty" doc:"Optional client metadata."`
+	Properties map[string]json.RawMessage `json:"properties,omitempty" doc:"Dynamic per-node configuration overrides keyed by node ID."`
+}
+
+type CreateSessionResponse struct {
+	SessionID string `json:"session_id" doc:"Created session identifier."`
 }
 
 type HealthResponse struct {
-	ActiveTime int64     `json:"active_time"`
-	State      string    `json:"state"`
-	CreatedAt  time.Time `json:"created_at"`
+	ActiveTime int64     `json:"active_time" doc:"Last activity timestamp in milliseconds."`
+	State      string    `json:"state" enum:"pending,starting,running,paused,stopped" doc:"Current workflow runtime state."`
+	CreatedAt  time.Time `json:"created_at" doc:"Session creation timestamp."`
 }
 
-func (h *SessionHandler) CreateWorkflowSession(w http.ResponseWriter, request *http.Request) error {
-	var payload CreateSessionRequest
-	if err := httpx.BindJSON(request, &payload); err != nil {
-		return err
-	}
+type CreateSessionInput struct {
+	Body CreateSessionRequest
+}
+
+type SessionIDInput struct {
+	ID string `path:"id" doc:"Session identifier (UUID)."`
+}
+
+func (h *SessionHandler) Create(_ context.Context, input *CreateSessionInput) (*httpx.Response[CreateSessionResponse], error) {
 	sessionKey := protocol.NewSessionKey()
-	sessionId := sessionKey.String()
-	sessionCtx := context.WithValue(h.sm.Context(), metadata.ContextTraceKey, sessionId)
-	session, err := h.sm.CreateSession(sessionCtx, sessionKey, payload.Name, payload.Properties)
+	sessionID := sessionKey.String()
+	sessionCtx := context.WithValue(h.sm.Context(), metadata.ContextTraceKey, sessionID)
+	session, err := h.sm.CreateSession(sessionCtx, sessionKey, input.Body.Name, input.Body.Properties)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if h.cm != nil {
 		if err := h.attachPoolWriter(session); err != nil {
 			h.sm.RemoveSession(sessionKey)
-			return err
+			return nil, err
 		}
 	}
-	return httpx.JSON(w, http.StatusOK, result.SuccessData(map[string]any{
-		"session_id": sessionId,
-	}))
+	return httpx.OK(CreateSessionResponse{SessionID: sessionID}), nil
 }
 
-func (h *SessionHandler) WorkflowSessionHealth(w http.ResponseWriter, request *http.Request) error {
-	sessionId := chi.URLParam(request, "id")
-	sessionKey, err := protocol.ParseSessionKey(sessionId)
+func (h *SessionHandler) Health(_ context.Context, input *SessionIDInput) (*httpx.Response[HealthResponse], error) {
+	sessionKey, err := protocol.ParseSessionKey(input.ID)
 	if err != nil {
-		return errcode.New(http.StatusBadRequest, http.StatusBadRequest, "invalid session id")
+		return nil, errcode.NewBadRequest("invalid session id")
 	}
 	session, ok := h.sm.LoadSession(sessionKey)
 	if !ok {
-		return errcode.New(http.StatusNotFound, http.StatusNotFound, "Session not found")
+		return nil, errcode.NewNotFound("Session not found")
 	}
 	var state string
 	switch session.Workflow.State() {
@@ -101,38 +105,76 @@ func (h *SessionHandler) WorkflowSessionHealth(w http.ResponseWriter, request *h
 	case engine.WorkflowStateStopped:
 		state = "stopped"
 	}
-	return httpx.JSON(w, http.StatusOK, result.SuccessData(HealthResponse{
+	return httpx.OK(HealthResponse{
 		ActiveTime: session.LastActive.Load(),
 		State:      state,
 		CreatedAt:  session.CreatedAt,
-	}))
+	}), nil
 }
 
-func (h *SessionHandler) RenewWorkflowSession(w http.ResponseWriter, request *http.Request) error {
-	sessionId := chi.URLParam(request, "id")
-	sessionKey, err := protocol.ParseSessionKey(sessionId)
+func (h *SessionHandler) Renew(_ context.Context, input *SessionIDInput) (*httpx.EmptyResponse, error) {
+	sessionKey, err := protocol.ParseSessionKey(input.ID)
 	if err != nil {
-		return errcode.New(http.StatusBadRequest, http.StatusBadRequest, "invalid session id")
+		return nil, errcode.NewBadRequest("invalid session id")
 	}
 	session, ok := h.sm.LoadSession(sessionKey)
 	if !ok {
-		return errcode.New(http.StatusNotFound, http.StatusNotFound, "Session not found")
+		return nil, errcode.NewNotFound("Session not found")
 	}
 	session.UpdateActivity()
-	return httpx.JSON(w, http.StatusOK, result.Success())
+	return httpx.OKEmpty(), nil
 }
 
-func (h *SessionHandler) DeleteWorkflowSession(w http.ResponseWriter, request *http.Request) error {
-	sessionId := chi.URLParam(request, "id")
-	sessionKey, err := protocol.ParseSessionKey(sessionId)
+func (h *SessionHandler) Delete(_ context.Context, input *SessionIDInput) (*httpx.EmptyResponse, error) {
+	sessionKey, err := protocol.ParseSessionKey(input.ID)
 	if err != nil {
-		return errcode.New(http.StatusBadRequest, http.StatusBadRequest, "invalid session id")
+		return nil, errcode.NewBadRequest("invalid session id")
 	}
 	if _, ok := h.sm.LoadSession(sessionKey); !ok {
-		return errcode.New(http.StatusNotFound, http.StatusNotFound, "Session not found")
+		return nil, errcode.NewNotFound("Session not found")
 	}
 	h.sm.RemoveSession(sessionKey)
-	return httpx.JSON(w, http.StatusOK, result.Success())
+	return httpx.OKEmpty(), nil
+}
+
+//nolint:dupl // declarative OpenAPI route registrations naturally share structure
+func (h *SessionHandler) RegisterRoutes(api huma.API) {
+	huma.Register(api, huma.Operation{
+		OperationID: "create-session",
+		Method:      http.MethodPost,
+		Path:        "/sessions",
+		Summary:     "Create a workflow session",
+		//nolint:lll // OpenAPI endpoint description
+		Description: "Instantiates a workflow runtime session and returns its session_id for realtime WebSocket, gRPC, WebRTC, or Agora attachment.",
+		Tags:        []string{"Sessions"},
+	}, h.Create)
+
+	huma.Register(api, huma.Operation{
+		OperationID: "get-session-health",
+		Method:      http.MethodGet,
+		Path:        "/sessions/health/{id}",
+		Summary:     "Get session health",
+		Description: "Returns the session's last activity timestamp, workflow state, and creation time.",
+		Tags:        []string{"Sessions"},
+	}, h.Health)
+
+	huma.Register(api, huma.Operation{
+		OperationID: "renew-session",
+		Method:      http.MethodPost,
+		Path:        "/sessions/renew/{id}",
+		Summary:     "Renew an idle session",
+		Description: "Refreshes the session's activity timestamp to prevent idle timeout cleanup.",
+		Tags:        []string{"Sessions"},
+	}, h.Renew)
+
+	huma.Register(api, huma.Operation{
+		OperationID: "delete-session",
+		Method:      http.MethodDelete,
+		Path:        "/sessions/{id}",
+		Summary:     "Delete a session",
+		Description: "Stops the workflow and removes the session.",
+		Tags:        []string{"Sessions"},
+	}, h.Delete)
 }
 
 // attachPoolWriter routes the session's output through the shared machine

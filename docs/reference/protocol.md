@@ -9,7 +9,12 @@
 
 ## 1. REST API 通用规范 (Common API Standards)
 
-Voce 的管理接口（如会话创建、状态查询）遵循标准的 RESTful 风格，并使用统一的响应体封装。
+Voce 的管理接口（如会话创建、状态查询）遵循标准的 RESTful 风格，并使用统一的响应体封装。服务启动后自动提供基于 Huma v2 生成的 OpenAPI 3.1 规范与交互文档（Standalone 与 Gateway 均支持）：
+
+- `GET /docs`：交互式文档页面（Scalar UI）
+- `GET /openapi.json`：OpenAPI 3.1 JSON 规范
+- `GET /openapi.yaml`：OpenAPI 3.1 YAML 规范
+- `GET /schemas/{name}.json`：独立 JSON Schema 定义
 
 ### 1.1 响应报文格式 (JSON Structure)
 

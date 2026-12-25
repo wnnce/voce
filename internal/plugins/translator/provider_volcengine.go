@@ -11,9 +11,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -258,23 +259,14 @@ func signVolcengineRequest(
 		"x-date":           amzDate,
 	}
 
-	sortedKeys := make([]string, 0, len(headers))
-	for k := range headers {
-		sortedKeys = append(sortedKeys, k)
-	}
-	sort.Strings(sortedKeys)
+	sortedKeys := slices.Sorted(maps.Keys(headers))
 
 	var canonicalHeadersBuilder strings.Builder
-	var signedHeadersBuilder strings.Builder
-	for i, k := range sortedKeys {
+	for _, k := range sortedKeys {
 		canonicalHeadersBuilder.WriteString(fmt.Sprintf("%s:%s\n", k, strings.TrimSpace(headers[k])))
-		signedHeadersBuilder.WriteString(k)
-		if i < len(sortedKeys)-1 {
-			signedHeadersBuilder.WriteString(";")
-		}
 	}
 	canonicalHeaders := canonicalHeadersBuilder.String()
-	signedHeaders := signedHeadersBuilder.String()
+	signedHeaders := strings.Join(sortedKeys, ";")
 
 	canonicalQueryString := req.URL.Query().Encode()
 	path := req.URL.Path

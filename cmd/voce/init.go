@@ -55,7 +55,7 @@ func InitApplication(ctx context.Context, cfg config.VoceBootstrap) (route.AppCo
 			return route.AppContainer{}, nil, err
 		}
 		base.agora = service
-		base.container.Agora = agora.NewHandler(base.sm, service).Attach
+		base.container.Agora = agora.NewHandler(base.sm, service).RegisterRoutes
 	}
 
 	if cfg.Server.Mode != "gateway" {
@@ -106,9 +106,7 @@ func InitApplication(ctx context.Context, cfg config.VoceBootstrap) (route.AppCo
 				return route.AppContainer{}, nil, err
 			}
 			base.webrtc = service
-			handler := webrtc.NewHandler(base.sm, service)
-			base.container.WebRTC = handler.Attach
-			base.container.WebRTCProviders = handler.Providers
+			base.container.WebRTC = webrtc.NewHandler(base.sm, service).RegisterRoutes
 		}
 	}
 

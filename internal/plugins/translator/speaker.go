@@ -159,9 +159,7 @@ func (sc *SpeakerContext) handleFinalASR(
 	// keeping isFinal=false so clients display the final text without waiting for MT network latency.
 	sc.emitCaption(flow, turnID, trans.Metadata, finalText, draftRef, false)
 
-	plugin.wg.Add(1)
-	go func(text string, tid uint64, ref string) {
-		defer plugin.wg.Done()
+	plugin.wg.Go(func() {
 		provider := plugin.finalProvider
 		if provider == nil {
 			provider = plugin.fastProvider
@@ -174,22 +172,22 @@ func (sc *SpeakerContext) handleFinalASR(
 			SourceLang: sourceLang,
 			TargetLang: targetLang,
 			IsFinal:    true,
-			DraftRef:   ref,
+			DraftRef:   draftRef,
 		}
 
 		var emittedFinal bool
-		err := provider.TranslateStream(reqCtx, text, opts,
+		err := provider.TranslateStream(reqCtx, finalText, opts,
 			func(delta string, accumulated string, isDone bool) error {
 				if isDone {
 					emittedFinal = true
 				}
-				sc.emitCaption(flow, tid, trans.Metadata, text, accumulated, isDone)
+				sc.emitCaption(flow, turnID, trans.Metadata, finalText, accumulated, isDone)
 				return nil
 			})
 		if err != nil && !emittedFinal {
-			sc.emitCaption(flow, tid, trans.Metadata, text, ref, true)
+			sc.emitCaption(flow, turnID, trans.Metadata, finalText, draftRef, true)
 		}
-	}(finalText, turnID, draftRef)
+	})
 }
 
 func (sc *SpeakerContext) handleInterimASR(
@@ -215,9 +213,7 @@ func (sc *SpeakerContext) handleInterimASR(
 			// Immediately emit prefix with draftRef before async translation
 			sc.emitCaption(flow, turnID, nil, prefix, draftRef, false)
 
-			plugin.wg.Add(1)
-			go func(text string, tid uint64, ref string) {
-				defer plugin.wg.Done()
+			plugin.wg.Go(func() {
 				provider := plugin.finalProvider
 				if provider == nil {
 					provider = plugin.fastProvider
@@ -229,22 +225,22 @@ func (sc *SpeakerContext) handleInterimASR(
 					SourceLang: sourceLang,
 					TargetLang: targetLang,
 					IsFinal:    true,
-					DraftRef:   ref,
+					DraftRef:   draftRef,
 				}
 
 				var emittedFinal bool
-				err := provider.TranslateStream(reqCtx, text, opts,
+				err := provider.TranslateStream(reqCtx, prefix, opts,
 					func(delta string, accumulated string, isDone bool) error {
 						if isDone {
 							emittedFinal = true
 						}
-						sc.emitCaption(flow, tid, nil, text, accumulated, isDone)
+						sc.emitCaption(flow, turnID, nil, prefix, accumulated, isDone)
 						return nil
 					})
 				if err != nil && !emittedFinal {
-					sc.emitCaption(flow, tid, nil, text, ref, true)
+					sc.emitCaption(flow, turnID, nil, prefix, draftRef, true)
 				}
-			}(prefix, turnID, draftRef)
+			})
 			return
 		}
 	}
@@ -293,32 +289,30 @@ func (sc *SpeakerContext) scheduleDebouncedDraft(
 		sc.cancelInflight = cancel
 		sc.mu.Unlock()
 
-		plugin.wg.Add(1)
-		go func(ver uint64, text string, tid uint64) {
-			defer plugin.wg.Done()
+		plugin.wg.Go(func() {
 			opts := TranslateOptions{
 				SourceLang: sourceLang,
 				TargetLang: targetLang,
 				IsFinal:    false,
 			}
 
-			_ = plugin.fastProvider.TranslateStream(draftCtx, text, opts,
+			_ = plugin.fastProvider.TranslateStream(draftCtx, textToTranslate, opts,
 				func(delta string, accumulated string, isDone bool) error {
 					sc.mu.Lock()
-					if ver < sc.latestReceivedVer || (tid > 0 && tid != sc.activeTurnID) {
+					if version < sc.latestReceivedVer || (turnID > 0 && turnID != sc.activeTurnID) {
 						sc.mu.Unlock()
 						return draftCtx.Err()
 					}
 					if isDone {
-						sc.latestReceivedVer = ver
+						sc.latestReceivedVer = version
 						sc.lastDraftTranslation = accumulated
 					}
 					sc.mu.Unlock()
 
-					sc.emitCaption(flow, tid, nil, text, accumulated, false)
+					sc.emitCaption(flow, turnID, nil, textToTranslate, accumulated, false)
 					return nil
 				})
-		}(version, textToTranslate, turnID)
+		})
 	})
 }
 

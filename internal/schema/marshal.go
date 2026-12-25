@@ -75,19 +75,21 @@ func buildTypeInfo(rt reflect.Type) *typeInfo {
 		if tag == "" || tag == tagSkip {
 			continue
 		}
-		parts := strings.Split(tag, ",")
+		key, opts, hasOpts := strings.Cut(tag, ",")
 		fi := fieldInfo{
 			index: i,
-			key:   parts[0],
+			key:   key,
 		}
-		for _, opt := range parts[1:] {
-			switch opt {
-			case tagRequired:
-				fi.flags |= flagRequired
-			case tagOmitEmpty:
-				fi.flags |= flagOmitEmpty
-			case tagOmitZero:
-				fi.flags |= flagOmitZero
+		if hasOpts {
+			for opt := range strings.SplitSeq(opts, ",") {
+				switch opt {
+				case tagRequired:
+					fi.flags |= flagRequired
+				case tagOmitEmpty:
+					fi.flags |= flagOmitEmpty
+				case tagOmitZero:
+					fi.flags |= flagOmitZero
+				}
 			}
 		}
 		info.fields = append(info.fields, fi)

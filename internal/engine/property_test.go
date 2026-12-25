@@ -203,8 +203,7 @@ func TestPropertyBuilder(t *testing.T) {
 
 func BenchmarkValidateProperties(b *testing.B) {
 	ups, downs := setupBenchmarkData(10)
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		_ = ValidateProperties(ups, downs, PrefixPayload)
 	}
 }
@@ -212,7 +211,7 @@ func BenchmarkValidateProperties(b *testing.B) {
 func setupBenchmarkData(count int) ([]Property, []Property) {
 	ub := NewPropertyBuilder()
 	db := NewPropertyBuilder()
-	for i := 0; i < count; i++ {
+	for i := range count {
 		name := fmt.Sprintf("prop_%d", i)
 		ub.AddPayload(name, "value", TypeString, true)
 		db.AddPayload(name, "value", TypeString, true)

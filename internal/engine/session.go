@@ -93,7 +93,7 @@ func addObserver(observers []SessionObserver, fn SessionObserver, count *int) (i
 		*count++
 		return index, observers
 	}
-	for i := 0; i < len(observers); i++ {
+	for i := range observers {
 		if observers[i] == nil {
 			observers[i] = fn
 			*count++

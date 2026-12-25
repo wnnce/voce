@@ -2,7 +2,7 @@ package gateway
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -17,30 +17,24 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/wnnce/voce/internal/errcode"
 	"github.com/wnnce/voce/internal/protocol"
-	"github.com/wnnce/voce/pkg/result"
 )
 
-func TestHandlerHealthStateAndNoActiveMachine(t *testing.T) {
+func TestHandlerStateAndNoActiveMachine(t *testing.T) {
 	p := newTestConnectionPool(4, 0)
 	defer p.Shutdown()
 	active := testMachine("active", p, MachineStateActive, 1)
 	suspended := testMachine("suspended", p, MachineStateSuspended, 0)
 	h := NewHandler(&MachineManager{items: map[string]*Machine{active.ID: active, suspended.ID: suspended}}, newTestSessionManager())
 
-	health := httptest.NewRecorder()
-	require.NoError(t, h.HandleHealth(health, httptest.NewRequest(http.MethodGet, "/health", nil)))
-	assert.Equal(t, http.StatusOK, health.Code)
-
-	state := httptest.NewRecorder()
-	require.NoError(t, h.HandleState(state, httptest.NewRequest(http.MethodGet, "/state", nil)))
-	var response result.Result[StateResponse]
-	require.NoError(t, json.Unmarshal(state.Body.Bytes(), &response))
-	assert.Equal(t, 2, response.Data.Machines)
-	assert.Equal(t, 1, response.Data.ActiveMachines)
+	state := h.State()
+	assert.Equal(t, 2, state.Machines)
+	assert.Equal(t, 1, state.ActiveMachines)
 
 	h.mm = &MachineManager{items: map[string]*Machine{suspended.ID: suspended}}
-	err := h.ProxyToAny(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
-	require.Error(t, err)
+	_, err := h.ForwardToAny[any](context.Background(), http.MethodGet, "/plugins", nil)
+	serverErr, ok := errors.AsType[*errcode.ServerError](err)
+	require.True(t, ok)
+	assert.Equal(t, http.StatusServiceUnavailable, serverErr.Status)
 }
 
 func TestHandlerSessionLookupAndRegisterValidation(t *testing.T) {
@@ -50,12 +44,13 @@ func TestHandlerSessionLookupAndRegisterValidation(t *testing.T) {
 	defer sm.Delete(key)
 	h := NewHandler(nil, sm)
 
-	session, err := h.getSessionFromRequest(requestWithSessionID(key.String()))
+	session, err := h.lookupSession(key.String())
 	require.NoError(t, err)
 	assert.Equal(t, key, session.key)
-	_, err = h.getSessionFromRequest(requestWithSessionID("invalid"))
+
+	_, err = h.lookupSession("invalid")
 	require.Error(t, err)
-	_, err = h.getSessionFromRequest(requestWithSessionID(testSessionKey(2).String()))
+	_, err = h.lookupSession(testSessionKey(2).String())
 	require.Error(t, err)
 
 	err = h.HandleRegister(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/register?port=invalid", nil))
@@ -80,47 +75,51 @@ func TestHandlerRealtimeAcquiresSessionBeforeUpgrade(t *testing.T) {
 	assert.Equal(t, SessionPending, session.State())
 }
 
-func TestHandlerProxySessionLogic(t *testing.T) {
+func TestForwardMachineJSONErrorPropagation(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "/session", r.URL.Path)
-		assert.Equal(t, "value", r.URL.Query().Get("query"))
-		assert.Equal(t, "request", r.Header.Get("X-Request"))
-		w.Header().Set("X-Response", "response")
-		if r.URL.Query().Get("status") == "created" {
-			w.WriteHeader(http.StatusCreated)
-			_, _ = w.Write([]byte("created"))
-			return
+		switch r.URL.Path {
+		case "/ok":
+			_, _ = w.Write([]byte(`{"code":200,"message":"ok","data":{"hello":"world"}}`))
+		case "/missing":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"code":404,"message":"workflow not found"}`))
+		default:
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write([]byte("upstream down"))
 		}
-		_, _ = w.Write([]byte("ok"))
 	}))
 	defer server.Close()
 	machine := machineForServer(t, server.URL)
-	h := NewHandler(nil, nil)
 
-	req := httptest.NewRequest(http.MethodPost, "/session?query=value&status=created", nil)
-	req.Header.Set("X-Request", "request")
-	response := httptest.NewRecorder()
-	called := false
-	require.NoError(t, h.proxySessionLogic(response, req, machine, func([]byte) { called = true }))
-	assert.False(t, called)
-	assert.Equal(t, http.StatusCreated, response.Code)
-	assert.Equal(t, "created", response.Body.String())
-	assert.Equal(t, "response", response.Header().Get("X-Response"))
+	data, err := machine.forwardJSON[map[string]string](context.Background(), http.MethodGet, "/ok", nil)
+	require.NoError(t, err)
+	assert.Equal(t, "world", data["hello"])
 
-	req = httptest.NewRequest(http.MethodPost, "/session?query=value", nil)
-	req.Header.Set("X-Request", "request")
-	response = httptest.NewRecorder()
-	require.NoError(t, h.proxySessionLogic(response, req, machine, func(body []byte) {
-		called = string(body) == "ok"
-	}))
-	assert.True(t, called)
-	assert.Equal(t, http.StatusOK, response.Code)
+	_, err = machine.forwardJSON[any](context.Background(), http.MethodGet, "/missing", nil)
+	srvErr, ok := errors.AsType[*errcode.ServerError](err)
+	require.True(t, ok)
+	assert.Equal(t, http.StatusNotFound, srvErr.Status)
+	assert.Equal(t, http.StatusNotFound, srvErr.Code)
+	assert.Equal(t, "workflow not found", srvErr.Message)
+
+	_, err = machine.forwardJSON[any](context.Background(), http.MethodGet, "/other", nil)
+	srvErr, ok = errors.AsType[*errcode.ServerError](err)
+	require.True(t, ok)
+	assert.Equal(t, http.StatusBadGateway, srvErr.Status)
+	assert.Equal(t, "upstream down", srvErr.Message)
 }
 
-func TestHandlerSessionLifecycleProxy(t *testing.T) {
+func TestHandlerSessionLifecycleForwarding(t *testing.T) {
 	key := testSessionKey(1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"code":200,"message":"ok","data":{"session_id":"` + key.String() + `"}}`))
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/sessions":
+			_, _ = w.Write([]byte(`{"code":200,"message":"ok","data":{"session_id":"` + key.String() + `"}}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/sessions/health/"+key.String():
+			_, _ = w.Write([]byte(`{"code":200,"message":"ok","data":{"state":"running"}}`))
+		default:
+			_, _ = w.Write([]byte(`{"code":200,"message":"ok"}`))
+		}
 	}))
 	defer server.Close()
 	p := newTestConnectionPool(4, 0)
@@ -132,20 +131,23 @@ func TestHandlerSessionLifecycleProxy(t *testing.T) {
 	manager := &MachineManager{items: map[string]*Machine{machine.ID: machine}}
 	h := NewHandler(manager, sm)
 
-	create := httptest.NewRecorder()
-	require.NoError(t, h.HandleSessionCreate(create, httptest.NewRequest(http.MethodPost, "/sessions", nil)))
+	sid, err := h.CreateSession(context.Background(), map[string]string{"name": "demo"})
+	require.NoError(t, err)
+	assert.Equal(t, key.String(), sid)
 	session, exists := sm.Load(key)
 	require.True(t, exists)
 	require.Same(t, machine, session.machine)
 	assert.Equal(t, int32(1), machine.Sessions())
 
+	health, err := h.SessionHealth[map[string]string](context.Background(), key.String())
+	require.NoError(t, err)
+	assert.Equal(t, "running", health["state"])
+
 	session.lastActiveAt.Store(time.Now().Add(-time.Second).UnixMilli())
-	renew := httptest.NewRecorder()
-	require.NoError(t, h.HandleSessionRenew(renew, requestWithSessionID(key.String())))
+	require.NoError(t, h.RenewSession(context.Background(), key.String()))
 	assert.Greater(t, session.lastActiveAt.Load(), time.Now().Add(-time.Second).UnixMilli())
 
-	deleteResponse := httptest.NewRecorder()
-	require.NoError(t, h.HandleSessionDelete(deleteResponse, requestWithSessionID(key.String())))
+	require.NoError(t, h.DeleteSession(context.Background(), key.String()))
 	_, exists = sm.Load(key)
 	assert.False(t, exists)
 	assert.Zero(t, machine.Sessions())
@@ -178,21 +180,14 @@ func TestHandlerSessionCreateCleansUpWhenPoolIsFull(t *testing.T) {
 	sm := newTestSessionManager()
 	h := NewHandler(&MachineManager{items: map[string]*Machine{machine.ID: machine}}, sm)
 
-	err := h.HandleSessionCreate(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/sessions", nil))
-	var serverErr *errcode.ServerError
-	require.ErrorAs(t, err, &serverErr)
+	_, err := h.CreateSession(context.Background(), map[string]string{"name": "demo"})
+	serverErr, ok := errors.AsType[*errcode.ServerError](err)
+	require.True(t, ok)
 	assert.Equal(t, http.StatusServiceUnavailable, serverErr.Status)
 	assert.True(t, deleted.Load())
 	_, exists := sm.Load(key)
 	assert.False(t, exists)
 	assert.Zero(t, machine.Sessions())
-}
-
-func TestCopyHeader(t *testing.T) {
-	src := http.Header{"X-Test": {"one", "two"}}
-	dst := make(http.Header)
-	copyHeader(src, dst)
-	assert.Equal(t, []string{"one", "two"}, dst.Values("X-Test"))
 }
 
 func requestWithSessionID(id string) *http.Request {
