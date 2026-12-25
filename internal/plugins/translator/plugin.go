@@ -78,7 +78,7 @@ func (p *Plugin) OnStop() {
 	}
 }
 
-func (p *Plugin) OnSignal(_ context.Context, flow engine.Flow, signal schema.Signal) {
+func (p *Plugin) OnSignal(_ context.Context, flow engine.Flow, signal schema.Signal) schema.Result {
 	switch signal.Name() {
 	case schema.SignalInterrupter, schema.SignalUserSpeechStart:
 		p.speakersMu.Lock()
@@ -88,6 +88,7 @@ func (p *Plugin) OnSignal(_ context.Context, flow engine.Flow, signal schema.Sig
 		p.speakersMu.Unlock()
 	}
 	flow.SendSignal(signal)
+	return nil
 }
 
 func (p *Plugin) OnPayload(ctx context.Context, flow engine.Flow, payload schema.Payload) {
