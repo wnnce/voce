@@ -6,12 +6,11 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/go-chi/chi/v5"
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/wnnce/voce/internal/engine"
 	"github.com/wnnce/voce/internal/errcode"
 	"github.com/wnnce/voce/internal/protocol"
 	"github.com/wnnce/voce/pkg/httpx"
-	"github.com/wnnce/voce/pkg/result"
 )
 
 // Handler exposes Agora session attach over HTTP. It lives next to the service
@@ -25,49 +24,64 @@ func NewHandler(sm *engine.SessionManager, service *Service) *Handler {
 	return &Handler{sm: sm, rtc: service}
 }
 
-type attachResponse struct {
-	AppID    string `json:"app_id"`
-	Channel  string `json:"channel"`
-	UID      string `json:"uid"`
-	RTCToken string `json:"rtc_token"`
-	RTMToken string `json:"rtm_token"`
-	ExpireAt int64  `json:"expire_at"`
+type AttachInput struct {
+	ID string `path:"id" doc:"Session identifier (UUID)."`
+}
+
+type AttachResponse struct {
+	AppID    string `json:"app_id" doc:"Agora App ID."`
+	Channel  string `json:"channel" doc:"Agora RTC/RTM channel name derived from the session key."`
+	UID      string `json:"uid" doc:"Server-issued client account/UID to join the channel."`
+	RTCToken string `json:"rtc_token" doc:"Token for joining the Agora RTC channel."`
+	RTMToken string `json:"rtm_token" doc:"Token for logging into Agora RTM."`
+	ExpireAt int64  `json:"expire_at" doc:"Credential expiration time in Unix seconds."`
 }
 
 // Attach returns the Agora credentials for one session. Attaching twice returns
 // the same binding's credentials until they expire.
-func (h *Handler) Attach(w http.ResponseWriter, request *http.Request) error {
-	sessionID := chi.URLParam(request, "id")
-	sessionKey, err := protocol.ParseSessionKey(sessionID)
+func (h *Handler) Attach(ctx context.Context, input *AttachInput) (*httpx.Response[AttachResponse], error) {
+	sessionKey, err := protocol.ParseSessionKey(input.ID)
 	if err != nil {
-		return errcode.New(http.StatusBadRequest, http.StatusBadRequest, "invalid session id")
+		return nil, errcode.NewBadRequest("invalid session id")
 	}
 	session, ok := h.sm.LoadSession(sessionKey)
 	if !ok {
-		return errcode.New(http.StatusNotFound, http.StatusNotFound, "Session not found")
+		return nil, errcode.NewNotFound("Session not found")
 	}
 	switch session.Workflow.State() {
 	case engine.WorkflowStateRunning, engine.WorkflowStatePaused:
 	default:
-		return errcode.New(http.StatusBadRequest, http.StatusBadRequest, "Session is not available")
+		return nil, errcode.NewBadRequest("Session is not available")
 	}
 
-	credentials, err := h.rtc.Attach(request.Context(), session)
+	credentials, err := h.rtc.Attach(ctx, session)
 	if err != nil {
-		slog.ErrorContext(request.Context(), "agora session attach failed",
-			"session_id", sessionID,
+		slog.ErrorContext(ctx, "agora session attach failed",
+			"session_id", input.ID,
 			"error", err,
 		)
-		return attachError(err)
+		return nil, attachError(err)
 	}
-	return httpx.JSON(w, http.StatusOK, result.SuccessData(attachResponse{
+	return httpx.OK(AttachResponse{
 		AppID:    credentials.AppID,
 		Channel:  credentials.Channel,
 		UID:      credentials.UID,
 		RTCToken: credentials.RTCToken,
 		RTMToken: credentials.RTMToken,
 		ExpireAt: credentials.ExpireAt.Unix(),
-	}))
+	}), nil
+}
+
+func (h *Handler) RegisterRoutes(api huma.API) {
+	huma.Register(api, huma.Operation{
+		OperationID: "attach-agora",
+		Method:      http.MethodPost,
+		Path:        "/agora/{id}",
+		Summary:     "Attach session to Agora RTC/RTM",
+		//nolint:lll // OpenAPI endpoint description
+		Description: "Issues Agora RTC and RTM credentials for an existing session (standalone mode only). Idempotent until credential expiration.",
+		Tags:        []string{"RTC"},
+	}, h.Attach)
 }
 
 // attachError maps attach failures onto the HTTP contract so a client can
@@ -81,16 +95,16 @@ func attachError(err error) error {
 	case errors.Is(err, ErrChannelOpen):
 		return errcode.New(http.StatusBadGateway, http.StatusBadGateway, "Agora channel cannot be opened")
 	case errors.Is(err, ErrBusy):
-		return errcode.New(http.StatusConflict, http.StatusConflict, "Session is busy")
+		return errcode.NewConflict("Session is busy")
 	case errors.Is(err, ErrStaleSession):
-		return errcode.New(http.StatusConflict, http.StatusConflict, "Session was replaced")
+		return errcode.NewConflict("Session was replaced")
 	case errors.Is(err, ErrInvalidSession):
-		return errcode.New(http.StatusBadRequest, http.StatusBadRequest, "Invalid session")
+		return errcode.NewBadRequest("Invalid session")
 	case errors.Is(err, ErrInvalidConfig):
-		return errcode.New(http.StatusBadRequest, http.StatusBadRequest, "Invalid Agora configuration")
+		return errcode.NewBadRequest("Invalid Agora configuration")
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-		return errcode.New(http.StatusNotFound, http.StatusNotFound, "Agora session canceled")
+		return errcode.NewNotFound("Agora session canceled")
 	default:
-		return errcode.New(http.StatusInternalServerError, http.StatusInternalServerError, "Internal server error")
+		return errcode.NewInternal("Internal server error")
 	}
 }

@@ -222,6 +222,8 @@ Workflow 使用 JSON 描述。执行前，Voce 会校验 Node 标识、图拓扑
 | `GET /webrtc/providers` | 获取可用的 WebRTC Provider 列表（WTN、Cloudflare Calls）。 |
 | `POST /webrtc/{id}` | WebRTC WHIP/WHEP 实时媒体会话协商。 |
 | `POST /agora/{id}` | 将 Session 接入 Agora RTC/RTM 频道并返回访问凭据（仅 standalone 模式）。 |
+| `GET /docs` | 交互式 OpenAPI 3.1 API 文档页面（Scalar UI，同时支持 Standalone 与 Gateway）。 |
+| `GET /openapi.json` / `GET /openapi.yaml` | 导出 OpenAPI 3.1 规范文件。 |
 | `GET /metrics` | 以 Prometheus 格式导出 OpenTelemetry 指标。 |
 
 Voce 同时提供定义在 `api/voce/v1/voce.proto` 中的双向 gRPC 实时流。

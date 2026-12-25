@@ -114,7 +114,7 @@ func NewScheduler(parentCtx context.Context, workerCount int, queueSize int) *Sc
 		queueSize = 100
 	}
 	workers := make([]*worker, workerCount)
-	for i := 0; i < workerCount; i++ {
+	for i := range workerCount {
 		workers[i] = newWorker(ctx, queueSize)
 		go workers[i].readLoop()
 	}

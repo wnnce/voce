@@ -72,7 +72,7 @@ func (p *Plugin) Start(ctx context.Context) error {
 		initReq.Model = "stt-rt-v6"
 	}
 	if p.cfg.LanguageHints != "" {
-		for _, lang := range strings.Split(p.cfg.LanguageHints, ",") {
+		for lang := range strings.SplitSeq(p.cfg.LanguageHints, ",") {
 			trimmed := strings.TrimSpace(lang)
 			if trimmed != "" {
 				initReq.LanguageHints = append(initReq.LanguageHints, trimmed)

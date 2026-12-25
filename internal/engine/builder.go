@@ -53,27 +53,26 @@ func (b *GenericBuilder[T]) Ports() []PortMetadata {
 	return b.meta.Ports
 }
 
-func (b *GenericBuilder[T]) Schema() *jsonschema.Schema {
-	var zero T
-	typ := reflect.TypeOf(zero)
+func newPluginConfig[T PluginConfig]() T {
+	typ := reflect.TypeFor[T]()
 	if typ != nil && typ.Kind() == reflect.Pointer {
-		newVal := reflect.New(typ.Elem())
-		reflect.ValueOf(&zero).Elem().Set(newVal)
+		return reflect.New(typ.Elem()).Interface().(T)
 	}
-	return zero.Schema()
+	var zero T
+	return zero
+}
+
+func (b *GenericBuilder[T]) Schema() *jsonschema.Schema {
+	cfg := newPluginConfig[T]()
+	return cfg.Schema()
 }
 
 func (b *GenericBuilder[T]) Build(data []byte) (Plugin, error) {
-	var zero T
-	typ := reflect.TypeOf(zero)
-	if typ != nil && typ.Kind() == reflect.Pointer {
-		newVal := reflect.New(typ.Elem())
-		reflect.ValueOf(&zero).Elem().Set(newVal)
-	}
-	if err := zero.Decode(data); err != nil {
+	cfg := newPluginConfig[T]()
+	if err := cfg.Decode(data); err != nil {
 		return nil, err
 	}
-	return b.factory(zero), nil
+	return b.factory(cfg), nil
 }
 
 type EmptyPluginConfig struct {

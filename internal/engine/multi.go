@@ -153,7 +153,7 @@ func (s *track[T]) readLoop(
 				curCtx, cancel = context.WithCancel(ctx)
 				s.cancel.Store(&cancel)
 			}
-			processEvent(curCtx, flow, pluginName, itl.data, handler)
+			s.processEvent(curCtx, flow, pluginName, itl.data, handler)
 			if cancel != nil {
 				cancel()
 				s.cancel.Store(nil)
@@ -261,13 +261,13 @@ func (b *MultiTrackPlugin) OnStop() {
 
 func (b *MultiTrackPlugin) OnSignal(ctx context.Context, flow Flow, signal schema.Signal) schema.Result {
 	name := signal.Name()
-	interruptTrack(b.payloadTrack, name)
-	interruptTrack(b.audioTrack, name)
-	interruptTrack(b.videoTrack, name)
+	b.payloadTrack.interrupt(name)
+	b.audioTrack.interrupt(name)
+	b.videoTrack.interrupt(name)
 	return b.plugin.OnSignal(ctx, flow, signal)
 }
 
-func interruptTrack[T schema.ReadOnly](s *track[T], signalName string) {
+func (s *track[T]) interrupt(signalName string) {
 	if s == nil || !slices.Contains(s.signals, signalName) {
 		return
 	}
@@ -303,24 +303,22 @@ func (b *MultiTrackPlugin) OnVideo(ctx context.Context, flow Flow, video schema.
 	b.videoTrack.push(ctx, b.name, video)
 }
 
-func processEvent[T schema.ReadOnly](
+func (s *track[T]) processEvent(
 	ctx context.Context,
 	flow Flow,
 	pluginName string,
 	event T,
 	handler func(context.Context, Flow, T),
 ) {
-	func() {
-		defer func() {
-			if ref, ok := any(event).(schema.RefCountable); ok {
-				ref.Release()
-			}
-			if err := recover(); err != nil {
-				slog.ErrorContext(ctx, "plugin panic recovered", "plugin", pluginName, "error", err)
-			}
-		}()
-		handler(ctx, flow, event)
+	defer func() {
+		if ref, ok := any(event).(schema.RefCountable); ok {
+			ref.Release()
+		}
+		if err := recover(); err != nil {
+			slog.ErrorContext(ctx, "plugin panic recovered", "plugin", pluginName, "error", err)
+		}
 	}()
+	handler(ctx, flow, event)
 }
 
 func pluginReflectName(plugin Plugin) string {

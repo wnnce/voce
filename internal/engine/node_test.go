@@ -247,15 +247,13 @@ func TestNode_Priority(t *testing.T) {
 
 func BenchmarkNode_Input_Audio(b *testing.B) {
 	plg := &BuiltinPlugin{}
-	ctx := context.Background()
-	n := newNode(ctx, "bench", plg)
+	n := newNode(b.Context(), "bench", plg)
 	n.running.Store(true)
 	go n.readLoop()
 
 	audio := schema.NewAudio("bench", AudioSampleRate, AudioChannels).ReadOnly()
 
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		audio.Retain()
 		n.Input(audio)
 	}
@@ -263,7 +261,7 @@ func BenchmarkNode_Input_Audio(b *testing.B) {
 
 func BenchmarkNode_Dispatch_Audio(b *testing.B) {
 	plg := &BuiltinPlugin{}
-	ctx := context.Background()
+	ctx := b.Context()
 	n1 := newNode(ctx, "n1", plg)
 	n2 := newNode(ctx, "n2", plg)
 
@@ -276,8 +274,7 @@ func BenchmarkNode_Dispatch_Audio(b *testing.B) {
 
 	audio := schema.NewAudio("bench", AudioSampleRate, AudioChannels).ReadOnly()
 
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		audio.Retain()
 		n1.SendAudio(audio)
 	}

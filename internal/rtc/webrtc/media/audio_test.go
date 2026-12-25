@@ -60,10 +60,9 @@ func BenchmarkAudioEncoder_Encode(b *testing.B) {
 	require.NoError(b, err)
 
 	pcm := generateSinePCM(SamplesPerFrame, 440)
-	b.ResetTimer()
 	b.ReportAllocs()
 
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		_, err := encoder.Encode(pcm)
 		if err != nil {
 			b.Fatal(err)
@@ -82,10 +81,9 @@ func BenchmarkAudioDecoder_Decode(b *testing.B) {
 	encoded, err := encoder.Encode(pcm)
 	require.NoError(b, err)
 
-	b.ResetTimer()
 	b.ReportAllocs()
 
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		_, err := decoder.Decode(encoded)
 		if err != nil {
 			b.Fatal(err)

@@ -49,7 +49,6 @@ func (m *mockFlow) Publish(_ protocol.PacketType, _ []byte)                     
 func (m *mockFlow) PublishFull(_ protocol.PacketType, _ protocol.PacketEncode, _ []byte) {}
 
 func TestDeepgram_HandleResults_ThreeStatesAndDiarization(t *testing.T) {
-	spk1 := 1
 	tests := []struct {
 		name          string
 		diarize       bool
@@ -71,7 +70,7 @@ func TestDeepgram_HandleResults_ThreeStatesAndDiarization(t *testing.T) {
 						{
 							Transcript: "Hello",
 							Words: []word{
-								{Word: "Hello", Speaker: &spk1},
+								{Word: "Hello", Speaker: new(1)},
 							},
 						},
 					},
@@ -94,8 +93,8 @@ func TestDeepgram_HandleResults_ThreeStatesAndDiarization(t *testing.T) {
 						{
 							Transcript: "Hello world",
 							Words: []word{
-								{Word: "Hello", Speaker: &spk1},
-								{Word: "world", Speaker: &spk1},
+								{Word: "Hello", Speaker: new(1)},
+								{Word: "world", Speaker: new(1)},
 							},
 						},
 					},
@@ -118,8 +117,8 @@ func TestDeepgram_HandleResults_ThreeStatesAndDiarization(t *testing.T) {
 						{
 							Transcript: "Hello world.",
 							Words: []word{
-								{Word: "Hello", Speaker: &spk1},
-								{Word: "world.", Speaker: &spk1},
+								{Word: "Hello", Speaker: new(1)},
+								{Word: "world.", Speaker: new(1)},
 							},
 						},
 					},

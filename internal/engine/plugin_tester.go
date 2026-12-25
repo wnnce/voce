@@ -28,7 +28,7 @@ type PluginTester struct {
 }
 
 func NewPluginTester(t *testing.T, ext Plugin) *PluginTester {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	activity := make(chan struct{}, ActivityBufferSize)
 
 	tester := &PluginTester{
@@ -78,12 +78,6 @@ func (et *PluginTester) Wait(timeout ...time.Duration) {
 		case <-et.ctx.Done():
 			return
 		case <-et.activity:
-			if !timer.Stop() {
-				select {
-				case <-timer.C:
-				default:
-				}
-			}
 			timer.Reset(deadline)
 		case <-timer.C:
 			et.t.Errorf("Plugin activity timed out after %v", deadline)
