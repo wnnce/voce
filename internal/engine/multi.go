@@ -259,12 +259,12 @@ func (b *MultiTrackPlugin) OnStop() {
 	b.plugin.OnStop()
 }
 
-func (b *MultiTrackPlugin) OnSignal(ctx context.Context, flow Flow, signal schema.Signal) {
+func (b *MultiTrackPlugin) OnSignal(ctx context.Context, flow Flow, signal schema.Signal) schema.Result {
 	name := signal.Name()
 	b.payloadTrack.interrupt(name)
 	b.audioTrack.interrupt(name)
 	b.videoTrack.interrupt(name)
-	b.plugin.OnSignal(ctx, flow, signal)
+	return b.plugin.OnSignal(ctx, flow, signal)
 }
 
 func (s *track[T]) interrupt(signalName string) {
