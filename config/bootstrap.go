@@ -43,10 +43,42 @@ type VoceConfig struct {
 	GrpcPort      int                  `json:"grpc_port" yaml:"grpc_port"`
 	Mode          string               `json:"mode" yaml:"mode"`
 	GatewayAddr   string               `json:"gateway_addr" yaml:"gateway_addr"`
-	PoolSize      int                  `json:"pool_size" yaml:"pool_size"`
 	WorkflowStore string               `json:"workflow_store" yaml:"workflow_store"` // "file" or "redis"
 	WorkflowDir   string               `json:"workflow_dir" yaml:"workflow_dir"`     // directory for "file" store
 	PluginServers []PluginServerConfig `json:"plugin_servers" yaml:"plugin_servers"`
+}
+
+// AgoraConfig holds the App ID and certificate used to sign session credentials.
+type AgoraConfig struct {
+	AppID       string `json:"app_id" yaml:"app_id"`
+	Certificate string `json:"certificate" yaml:"certificate"`
+}
+
+// WebRTCConfig specifies the signaling provider and its parameters.
+type WebRTCConfig struct {
+	Default    string           `json:"default" yaml:"default"`
+	Provider   string           `json:"provider,omitempty" yaml:"provider,omitempty"` // Deprecated: use Default
+	WTN        WTNConfig        `json:"wtn" yaml:"wtn"`
+	Cloudflare CloudflareConfig `json:"cloudflare" yaml:"cloudflare"`
+}
+
+// CloudflareConfig holds the credentials and endpoint used for Cloudflare Calls WebRTC.
+type CloudflareConfig struct {
+	AppID     string        `json:"app_id" yaml:"app_id"`
+	AppSecret string        `json:"app_secret" yaml:"app_secret"`
+	BaseURL   string        `json:"base_url" yaml:"base_url"`
+	STUNs     []string      `json:"stuns" yaml:"stuns"`
+	Timeout   time.Duration `json:"timeout" yaml:"timeout"`
+}
+
+// WTNConfig holds the credentials and endpoint used for Volcengine WTN WebRTC.
+type WTNConfig struct {
+	AppID        string        `json:"app_id" yaml:"app_id"`
+	AppKey       string        `json:"app_key" yaml:"app_key"`
+	BaseURL      string        `json:"base_url" yaml:"base_url"`
+	STUNs        []string      `json:"stuns" yaml:"stuns"`
+	TokenExpire  time.Duration `json:"token_expire" yaml:"token_expire"`
+	StreamPrefix string        `json:"stream_prefix" yaml:"stream_prefix"`
 }
 
 type PluginServerConfig struct {
@@ -57,18 +89,25 @@ type PluginServerConfig struct {
 
 // GatewayServerConfig is the configuration for the Gateway service itself
 type GatewayServerConfig struct {
-	CommonConfig      `yaml:",inline"`
-	NetworkConfig     `yaml:",inline"`
-	PoolSize          int           `json:"pool_size" yaml:"pool_size"`
-	SuspendTimeout    time.Duration `json:"suspend_timeout" yaml:"suspend_timeout"`
-	CleanupInterval   time.Duration `json:"cleanup_interval" yaml:"cleanup_interval"`
-	HeartbeatInterval time.Duration `json:"heartbeat_interval" yaml:"heartbeat_interval"`
+	CommonConfig                    `yaml:",inline"`
+	NetworkConfig                   `yaml:",inline"`
+	PoolMinConnections              int           `json:"pool_min_connections" yaml:"pool_min_connections"`
+	PoolTargetSessionsPerConnection int           `json:"pool_target_sessions_per_connection" yaml:"pool_target_sessions_per_connection"`
+	PoolMaxSessionsPerConnection    int           `json:"pool_max_sessions_per_connection" yaml:"pool_max_sessions_per_connection"`
+	PoolMaxConnections              int           `json:"pool_max_connections" yaml:"pool_max_connections"`
+	PoolIdleTimeout                 time.Duration `json:"pool_idle_timeout" yaml:"pool_idle_timeout"`
+	PoolCleanupInterval             time.Duration `json:"pool_cleanup_interval" yaml:"pool_cleanup_interval"`
+	SuspendTimeout                  time.Duration `json:"suspend_timeout" yaml:"suspend_timeout"`
+	CleanupInterval                 time.Duration `json:"cleanup_interval" yaml:"cleanup_interval"`
+	HeartbeatInterval               time.Duration `json:"heartbeat_interval" yaml:"heartbeat_interval"`
 }
 
 // VoceBootstrap is the entry point for Voce application configuration
 type VoceBootstrap struct {
 	Logging logging.Config `json:"logging" yaml:"logging"`
 	Redis   RedisConfig    `json:"redis" yaml:"redis"`
+	Agora   AgoraConfig    `json:"agora" yaml:"agora"`
+	WebRTC  WebRTCConfig   `json:"webrtc" yaml:"webrtc"`
 	Server  VoceConfig     `json:"server" yaml:"server"`
 }
 

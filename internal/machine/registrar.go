@@ -62,25 +62,31 @@ func (r *Registrar) reconnectLoop() {
 }
 
 func (r *Registrar) register() error {
-	params := url.Values{}
-	params.Set("id", r.id)
-	params.Set("port", fmt.Sprintf("%d", r.port))
-
-	u := url.URL{
-		Scheme:   "ws",
-		Host:     r.gatewayAddr,
-		Path:     "/register",
-		RawQuery: params.Encode(),
-	}
-
-	socket, _, err := gws.NewClient(r, &gws.ClientOption{
+	u := r.registrationURL()
+	socket, response, err := gws.NewClient(r, &gws.ClientOption{
 		Addr: u.String(),
 	})
+	if response != nil && response.Body != nil {
+		_ = response.Body.Close()
+	}
 	if err != nil {
 		return err
 	}
 	socket.ReadLoop()
 	return nil
+}
+
+func (r *Registrar) registrationURL() url.URL {
+	params := url.Values{}
+	params.Set("id", r.id)
+	params.Set("port", fmt.Sprintf("%d", r.port))
+
+	return url.URL{
+		Scheme:   "ws",
+		Host:     r.gatewayAddr,
+		Path:     "/register",
+		RawQuery: params.Encode(),
+	}
 }
 
 func (r *Registrar) OnOpen(c *gws.Conn) {

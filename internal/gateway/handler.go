@@ -7,17 +7,13 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
-	"runtime"
 	"strconv"
-	"sync"
 	"time"
 
 	"github.com/bytedance/sonic"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/lesismal/nbio/nbhttp/websocket"
-	"github.com/wnnce/voce/biz/handler"
-	"github.com/wnnce/voce/biz/types"
 	"github.com/wnnce/voce/internal/errcode"
 	"github.com/wnnce/voce/internal/protocol"
 	"github.com/wnnce/voce/pkg/httpx"
@@ -62,7 +58,7 @@ func (h *Handler) HandleState(w http.ResponseWriter, _ *http.Request) error {
 		Machines:          len(machines),
 		ActiveMachines:    activeMachines,
 		ClientConnections: clientConnections.Load(),
-		Sessions:          sessions.Load(),
+		Sessions:          h.sm.Count(),
 		MachineStates:     machines,
 	}))
 }
@@ -76,114 +72,44 @@ func (h *Handler) ProxyToAny(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-func (h *Handler) HandleMonitorAggregate(w http.ResponseWriter, _ *http.Request) error {
-	var addrs []string
-	h.mm.RangeMachines(func(_ string, machine *Machine) bool {
-		if machine.State() == MachineStateActive {
-			addrs = append(addrs, machine.Address())
-		}
-		return true
-	})
-
-	statsList := make([]*types.MonitorStats, len(addrs))
-	var wg sync.WaitGroup
-	for i, addr := range addrs {
-		wg.Add(1)
-		go func(i int, addr string) {
-			defer wg.Done()
-			ctx, cancel := context.WithTimeout(context.Background(), time.Second*2)
-			defer cancel()
-			req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+"/monitor", nil)
-			if err != nil {
-				return
-			}
-			resp, err := http.DefaultClient.Do(req)
-			if err != nil {
-				return
-			}
-			defer resp.Body.Close()
-
-			var wrapper result.Result[types.MonitorStats]
-			if err = sonic.ConfigDefault.NewDecoder(resp.Body).Decode(&wrapper); err == nil {
-				statsList[i] = &wrapper.Data
-			}
-		}(i, addr)
-	}
-	wg.Wait()
-
-	summary := types.MonitorStats{
-		ActiveSessions:    sessions.Load(),
-		ActiveConnections: clientConnections.Load(),
-		Timestamp:         time.Now().UnixMilli(),
-	}
-
-	for _, stats := range statsList {
-		if stats == nil {
-			continue
-		}
-		summary.Goroutines += stats.Goroutines
-		summary.HeapAlloc += stats.HeapAlloc
-		summary.HeapIdle += stats.HeapIdle
-		summary.HeapInuse += stats.HeapInuse
-		summary.StackInuse += stats.StackInuse
-		summary.SystemMem += stats.SystemMem
-		summary.NumGC += stats.NumGC
-		summary.PauseTotalNs += stats.PauseTotalNs
-		summary.ActiveAudioCount += stats.ActiveAudioCount
-		summary.ActiveSDVideoCount += stats.ActiveSDVideoCount
-		summary.ActiveHDVideoCount += stats.ActiveHDVideoCount
-		summary.ActiveFHDVideoCount += stats.ActiveFHDVideoCount
-		summary.AudioTrafficIn += stats.AudioTrafficIn
-		summary.AudioTrafficOut += stats.AudioTrafficOut
-		if stats.LastGCTime > summary.LastGCTime {
-			summary.LastGCTime = stats.LastGCTime
-		}
-	}
-
-	return httpx.JSON(w, http.StatusOK, result.SuccessData(summary))
-}
-
-func (h *Handler) HandleMonitor(w http.ResponseWriter, _ *http.Request) error {
-	var m runtime.MemStats
-	runtime.ReadMemStats(&m)
-
-	stats := &types.MonitorStats{
-		Goroutines:   runtime.NumGoroutine(),
-		HeapAlloc:    m.HeapAlloc,
-		HeapIdle:     m.HeapIdle,
-		HeapInuse:    m.HeapInuse,
-		StackInuse:   m.StackInuse,
-		NumGC:        m.NumGC,
-		PauseTotalNs: m.PauseTotalNs,
-		LastGCTime:   time.Unix(0, int64(m.LastGC)).Format(time.RFC3339),
-		SystemMem:    m.Sys,
-
-		ActiveSessions:    sessions.Load(),
-		ActiveConnections: clientConnections.Load(),
-		Timestamp:         time.Now().UnixMilli(),
-	}
-
-	return httpx.JSON(w, http.StatusOK, result.SuccessData(stats))
-}
-
 func (h *Handler) HandleSessionCreate(w http.ResponseWriter, r *http.Request) error {
 	machine := h.mm.LeastSessions()
 	if machine == nil {
 		return errcode.New(http.StatusServiceUnavailable, http.StatusServiceUnavailable, "no active machines")
 	}
 
-	return h.proxySessionLogic(w, r, machine, func(body []byte) {
-		var res result.Result[map[string]string]
-		_ = sonic.Unmarshal(body, &res)
+	resp, body, err := h.doMachineRequest(r, machine)
+	if err != nil {
+		return errcode.NewInternal(err.Error())
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		writeProxyResponse(w, resp, body)
+		return nil
+	}
 
-		sid := res.Data["session_id"]
-		key, _ := parseSessionKey(sid)
-		connection := machine.Pool.Select(key)
-		session := NewSession(key, connection, machine)
-		h.sm.Store(session)
-		machine.AddSession(key)
-		slog.Info("session registered on gateway", "id", sid, "machine", machine.ID, "addr", machine.Address())
-	})
+	var res result.Result[map[string]string]
+	if err = sonic.Unmarshal(body, &res); err != nil {
+		return errcode.New(http.StatusBadGateway, http.StatusBadGateway, "invalid machine session response")
+	}
+	sid := res.Data["session_id"]
+	key, err := protocol.ParseSessionKey(sid)
+	if err != nil {
+		return errcode.New(http.StatusBadGateway, http.StatusBadGateway, "invalid machine session id")
+	}
+
+	binding, ok := machine.Pool.TryBind(key)
+	if !ok {
+		h.deleteMachineSession(machine, key)
+		return errcode.New(http.StatusServiceUnavailable, http.StatusServiceUnavailable, "machine data link unavailable")
+	}
+
+	session := NewSession(key, binding, machine)
+	h.sm.Store(session)
+	machine.AddSession(key)
+	slog.Info("session registered on gateway", "id", sid, "machine", machine.ID, "addr", machine.Address())
+	writeProxyResponse(w, resp, body)
+	return nil
 }
 
 func (h *Handler) HandleSessionHealth(w http.ResponseWriter, r *http.Request) error {
@@ -260,6 +186,9 @@ func (h *Handler) HandleRealtime(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if !session.Acquire() {
+		return errcode.New(http.StatusConflict, http.StatusConflict, "session is already connected")
+	}
 
 	upgrader := websocket.NewUpgrader()
 	upgrader.OnOpen(session.OnClientOpen)
@@ -267,6 +196,7 @@ func (h *Handler) HandleRealtime(w http.ResponseWriter, r *http.Request) error {
 	upgrader.OnClose(session.OnClientClose)
 	upgrader.SetPingHandler(session.OnClientPing)
 	if _, err = upgrader.Upgrade(w, r, nil); err != nil {
+		session.Release()
 		slog.Error("upgrade realtime client socket failed", "session", chi.URLParam(r, "id"), "error", err)
 		return errcode.NewInternal(err.Error())
 	}
@@ -275,7 +205,7 @@ func (h *Handler) HandleRealtime(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) WebHandler(w http.ResponseWriter, r *http.Request) {
-	handler.WebHandler(w, r)
+	httpx.WebHandler(w, r)
 }
 
 func (h *Handler) getSessionFromRequest(r *http.Request) (*Session, error) {
@@ -297,7 +227,7 @@ func (h *Handler) proxyRequest(w http.ResponseWriter, r *http.Request, machine *
 	proxy.ServeHTTP(w, r)
 }
 
-func (h *Handler) proxySessionLogic(w http.ResponseWriter, r *http.Request, machine *Machine, onSuccess func(body []byte)) error {
+func (h *Handler) doMachineRequest(r *http.Request, machine *Machine) (*http.Response, []byte, error) {
 	targetURL := "http://" + machine.Address() + r.URL.Path
 	if r.URL.RawQuery != "" {
 		targetURL += "?" + r.URL.RawQuery
@@ -305,28 +235,56 @@ func (h *Handler) proxySessionLogic(w http.ResponseWriter, r *http.Request, mach
 
 	req, err := http.NewRequestWithContext(r.Context(), r.Method, targetURL, r.Body)
 	if err != nil {
-		return errcode.NewInternal(err.Error())
+		return nil, nil, err
 	}
 	copyHeader(r.Header, req.Header)
-
 	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		_ = resp.Body.Close()
+		return nil, nil, err
+	}
+	return resp, body, nil
+}
+
+func (h *Handler) deleteMachineSession(machine *Machine, key protocol.SessionKey) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete,
+		"http://"+machine.Address()+"/sessions/"+key.String(), nil)
+	if err != nil {
+		slog.Error("failed to create machine session cleanup request", "session", key, "error", err)
+		return
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		slog.Error("failed to clean up machine session", "session", key, "error", err)
+		return
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+}
+
+func writeProxyResponse(w http.ResponseWriter, resp *http.Response, body []byte) {
+	copyHeader(resp.Header, w.Header())
+	w.WriteHeader(resp.StatusCode)
+	_, _ = w.Write(body)
+}
+
+func (h *Handler) proxySessionLogic(w http.ResponseWriter, r *http.Request, machine *Machine, onSuccess func(body []byte)) error {
+	resp, body, err := h.doMachineRequest(r, machine)
 	if err != nil {
 		return errcode.NewInternal(err.Error())
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return errcode.NewInternal(err.Error())
-	}
-
 	if resp.StatusCode == http.StatusOK {
 		onSuccess(body)
 	}
-
-	copyHeader(resp.Header, w.Header())
-	w.WriteHeader(resp.StatusCode)
-	_, _ = w.Write(body)
+	writeProxyResponse(w, resp, body)
 	return nil
 }
 
